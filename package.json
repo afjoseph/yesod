@@ -1,6 +1,6 @@
 {
   "name": "yesod",
-  "version": "3.1.0",
+  "version": "4.0.0",
   "description": "Lispy Command Runner",
   "type": "module",
   "main": "./src/index.ts",
@@ -8,7 +8,8 @@
     ".": "./src/index.ts",
     "./shell": "./src/shell.ts",
     "./log": "./src/log.ts",
-    "./common": "./src/common.ts"
+    "./common": "./src/common.ts",
+    "./secrets": "./src/secrets/secrets.ts"
   },
   "files": [
     "src"
@@ -19,10 +20,14 @@
   },
   "scripts": {
     "check": "tsc --noEmit && eslint src test",
-    "test": "node --test test/*.ts"
+    "test": "node --test --experimental-test-module-mocks"
   },
   "dependencies": {
+    "@inquirer/confirm": "^8.0.2",
+    "@inquirer/input": "^7.0.2",
+    "@inquirer/password": "^7.0.2",
     "@types/humanize-duration": "^3.27.4",
+    "age-encryption": "^0.4.0",
     "dayjs": "^1.11.23",
     "humanize-duration": "^3.32.1",
     "peggy": "^4.2.0",
@@ -30,7 +35,8 @@
     "zx": "8.8.5"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
+    "@eslint/js": "^10",
+    "@types/node": "^24.19.5",
     "eslint": "^10.8.0",
     "expect": "30.4.1",
     "jiti": "^2.6.1",

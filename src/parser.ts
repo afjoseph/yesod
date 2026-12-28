@@ -2,6 +2,12 @@ import peggy from "peggy";
 import * as fs from "fs";
 import * as path from "path";
 
+// Input does not match the grammar, e.g. "(ssss"
+export class ParseError extends Error {}
+
+// A $var that is neither in the context nor in the environment
+export class UndefinedVariableError extends Error {}
+
 // A variable reference in the DSL, e.g., $myVar
 export type ReferencedVariable = {
   type: "variable-ref";
@@ -99,7 +105,7 @@ export function tokenize(args: string): Statement[] {
     if (error.location) {
       message += ` at line ${error.location.start.line}, column ${error.location.start.column}`;
     }
-    throw new Error(message, { cause: e });
+    throw new ParseError(message, { cause: e });
   }
 }
 
@@ -122,12 +128,14 @@ export function resolveArgumentValue(
   if (typeof arg === "string") {
     return arg;
   }
-  if ((arg as ReferencedVariable).type === "variable-ref") {
-    const varRef = arg as ReferencedVariable;
+  if (arg.type === "variable-ref") {
+    const varRef = arg;
     const value =
       varRef.name in context ? context[varRef.name] : process.env[varRef.name];
     if (value === undefined) {
-      throw new Error(`Variable '${varRef.name}' is not defined`);
+      throw new UndefinedVariableError(
+        `Variable '${varRef.name}' is not defined`,
+      );
     }
     return String(value);
   }

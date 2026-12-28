@@ -3,13 +3,15 @@ import { expect } from "expect";
 import {
   tokenize,
   resolveCommandArgs,
+  ParseError,
+  UndefinedVariableError,
   type ExecutableCommand,
 } from "../src/parser.ts";
 import { validateStatements, executeStatements } from "../src/runner.ts";
 import { createDefaultLogger } from "../src/log.ts";
 
-describe("Parser Tests", () => {
-  it("should parse a simple command in parentheses", () => {
+void describe("Parser Tests", () => {
+  void it("should parse a simple command in parentheses", () => {
     const input = "(do:me)";
     const expected = [
       {
@@ -24,7 +26,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse a command with positional arguments", () => {
+  void it("should parse a command with positional arguments", () => {
     const input = '(db:copy "aaa.txt" /aaa/bbb)';
     const expected = [
       {
@@ -39,7 +41,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse a command with named arguments", () => {
+  void it("should parse a command with named arguments", () => {
     const input = '(deploy service:hahaha version:"1.2.3")';
     const expected = [
       {
@@ -57,7 +59,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse a command with mixed positional and named arguments", () => {
+  void it("should parse a command with mixed positional and named arguments", () => {
     const input = '(build "app/sss" env:production aaa:bbb)';
     const expected = [
       {
@@ -75,7 +77,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse a command with a variable reference", () => {
+  void it("should parse a command with a variable reference", () => {
     const input = "(deploy config:$sss)";
     const expected = [
       {
@@ -92,7 +94,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse a variable assignment statement", () => {
+  void it("should parse a variable assignment statement", () => {
     const input = "myVar:(getconfig env:prod)";
     const expected = [
       {
@@ -110,7 +112,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse multiple statements", () => {
+  void it("should parse multiple statements", () => {
     const input = "(cmd1) myVar:(cmd2 val) (cmd33 key:value)";
     const expected = [
       {
@@ -142,17 +144,17 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should throw an error for a command not in parentheses", () => {
+  void it("should throw an error for a command not in parentheses", () => {
     const input = "ssss";
-    expect(() => tokenize(input)).toThrow();
+    expect(() => tokenize(input)).toThrow(ParseError);
   });
 
-  it("should throw an error for unbalanced parentheses", () => {
+  void it("should throw an error for unbalanced parentheses", () => {
     const input = "(ssss";
-    expect(() => tokenize(input)).toThrow();
+    expect(() => tokenize(input)).toThrow(ParseError);
   });
 
-  it("should handle escaped quotes in strings correctly", () => {
+  void it("should handle escaped quotes in strings correctly", () => {
     const input = '(echo "this is a \\"fuckedup\\" string")';
     const expected = [
       {
@@ -167,11 +169,11 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should return empty array for empty input", () => {
+  void it("should return empty array for empty input", () => {
     expect(tokenize("")).toEqual([]);
   });
 
-  it("should handle comments in input", () => {
+  void it("should handle comments in input", () => {
     const input = "(cmd1) // this is a commentbuaahaha\n(cmd2)";
     const result = tokenize(input);
     expect(result.length).toBe(2);
@@ -179,7 +181,7 @@ describe("Parser Tests", () => {
     expect((result[1] as ExecutableCommand).command.name).toBe("cmd2");
   });
 
-  it("should handle hashtag comments in input", () => {
+  void it("should handle hashtag comments in input", () => {
     const input = "(cmd1) # this is a commentallahakbar\n(cmd2)";
     const result = tokenize(input);
     expect(result.length).toBe(2);
@@ -187,7 +189,7 @@ describe("Parser Tests", () => {
     expect((result[1] as ExecutableCommand).command.name).toBe("cmd2");
   });
 
-  it("should parse a literal assignment with a quoted string", () => {
+  void it("should parse a literal assignment with a quoted string", () => {
     const input = 'hahaha:"/path/to/narnia"';
     const expected = [
       {
@@ -199,7 +201,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse a literal assignment with a bareword", () => {
+  void it("should parse a literal assignment with a bareword", () => {
     const input = "env:production";
     const expected = [
       {
@@ -211,7 +213,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse a literal assignment with a variable reference", () => {
+  void it("should parse a literal assignment with a variable reference", () => {
     const input = "home:$HOME";
     const expected = [
       {
@@ -223,7 +225,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse a literal assignment followed by a command using the variable", () => {
+  void it("should parse a literal assignment followed by a command using the variable", () => {
     const input = 'hahaha:"/path/to/narnia" (build narnia-path:$hahaha)';
     const expected = [
       {
@@ -245,7 +247,7 @@ describe("Parser Tests", () => {
     expect(tokenize(input)).toEqual(expected);
   });
 
-  it("should parse a command with colons in the name", () => {
+  void it("should parse a command with colons in the name", () => {
     const input = "(server1:deploy aaa:bbb)";
     const expected = [
       {
@@ -263,8 +265,8 @@ describe("Parser Tests", () => {
   });
 });
 
-describe("Argument Resolution Tests", () => {
-  it("should resolve string arguments as-is", () => {
+void describe("Argument Resolution Tests", () => {
+  void it("should resolve string arguments as-is", () => {
     const context = {};
     const command = {
       name: "habibi",
@@ -276,7 +278,7 @@ describe("Argument Resolution Tests", () => {
     expect(result.resolvedNamedArgs).toEqual({ key: "value" });
   });
 
-  it("should resolve variable references from context", () => {
+  void it("should resolve variable references from context", () => {
     const context = { myVar: "/path/to/config" };
     const command = {
       name: "habibi",
@@ -287,7 +289,7 @@ describe("Argument Resolution Tests", () => {
     expect(result.resolvedNamedArgs).toEqual({ config: "/path/to/config" });
   });
 
-  it("should throw for undefined variable references", () => {
+  void it("should throw for undefined variable references", () => {
     const context = {};
     const command = {
       name: "habibi",
@@ -295,15 +297,15 @@ describe("Argument Resolution Tests", () => {
       namedArgs: { config: { type: "variable-ref" as const, name: "missing" } },
     };
     expect(() => resolveCommandArgs(context, command)).toThrow(
-      "Variable 'missing' is not defined",
+      UndefinedVariableError,
     );
   });
 });
 
-describe("Runner Integration Tests", () => {
+void describe("Runner Integration Tests", () => {
   const logger = createDefaultLogger("habibi");
 
-  it("should execute a simple command", async () => {
+  void it("should execute a simple command", async () => {
     let called = false;
 
     await executeStatements(logger, tokenize("(ping)"), {
@@ -316,7 +318,7 @@ describe("Runner Integration Tests", () => {
     expect(called).toBe(true);
   });
 
-  it("should pass arguments to commands", async () => {
+  void it("should pass arguments to commands", async () => {
     let receivedArgs: any = null;
 
     await executeStatements(logger, tokenize("(echo hello key:value)"), {
@@ -326,13 +328,13 @@ describe("Runner Integration Tests", () => {
         },
       },
     });
-    expect(receivedArgs!).toEqual({
+    expect(receivedArgs).toEqual({
       pos: ["hello"],
       named: { key: "value" },
     });
   });
 
-  it("should handle variable assignment and resolution", async () => {
+  void it("should handle variable assignment and resolution", async () => {
     const result = await executeStatements(
       logger,
       tokenize("x:(get-value) (use-value val:$x)"),
@@ -347,7 +349,7 @@ describe("Runner Integration Tests", () => {
     expect(result.globalContext.x).toBe("my-value");
   });
 
-  it("should handle environment variables", async () => {
+  void it("should handle environment variables", async () => {
     // Set an environment variable for testing
     process.env.TEST_ENV_VAR = "bunnyfoofoo";
 
@@ -360,7 +362,7 @@ describe("Runner Integration Tests", () => {
     expect(result.globalContext.x).toBe("bunnyfoofoo");
   });
 
-  it("should propagate a literal assignment to subsequent commands", async () => {
+  void it("should propagate a literal assignment to subsequent commands", async () => {
     let receivedNamed: any = null;
 
     const result = await executeStatements(
@@ -376,10 +378,10 @@ describe("Runner Integration Tests", () => {
     );
 
     expect(result.globalContext.hahaha).toBe("/path/to/narnia");
-    expect(receivedNamed!).toEqual({ "narnia-path": "/path/to/narnia" });
+    expect(receivedNamed).toEqual({ "narnia-path": "/path/to/narnia" });
   });
 
-  it("should resolve env-var fallback through a literal assignment", async () => {
+  void it("should resolve env-var fallback through a literal assignment", async () => {
     process.env.ENV_FALLBACK = "fromenv";
 
     const result = await executeStatements(
@@ -391,13 +393,13 @@ describe("Runner Integration Tests", () => {
     expect(result.globalContext.x).toBe("fromenv");
   });
 
-  it("should report unknown commands", () => {
+  void it("should report unknown commands", () => {
     const errors = validateStatements(tokenize("(unknown-command)"), {});
 
     expect(errors.join("\n")).toContain("Unknown command");
   });
 
-  it("should report unassigned return-value commands", () => {
+  void it("should report unassigned return-value commands", () => {
     const errors = validateStatements(tokenize("(getconfig)"), {
       getconfig: { action: async () => "/path", returns: "string" },
     });

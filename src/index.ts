@@ -3,25 +3,39 @@ import * as crypto from "node:crypto";
 import * as types from "./types.ts";
 import * as parser from "./parser.ts";
 import * as runner from "./runner.ts";
+import * as secrets from "./secrets/secrets.ts";
 import * as sh from "yesod/shell";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as projectcommon from "./common.ts";
 import dayjs from "dayjs";
 
-const DEFAULT_LOGS_DIR = "__logs";
 // Make an INVOCATIONID and set it for the whole process
 const INVOCATIONID = `INVO${crypto.randomBytes(4).toString("hex")}`;
 // Set it for the whole process
 process.env.INVOCATIONID = INVOCATIONID;
 
 export async function main(opts: types.InstanceOptions): Promise<void> {
-  // Init logger, or take one if supplied
-  const logger =
-    opts.logger ?? log.createDefaultLogger(opts.logPrefix ?? "YESOD");
+  // Ensure requirements
+  await projectcommon.ensureGitRepoAndOSX();
 
-  // Register commands
-  const commandMap: Record<string, types.CommandDefinition> = {};
+  // Assign defaults
+  if (!opts.logsPrefix) {
+    opts.logsPrefix = "YESOD";
+  }
+  if (!opts.logsDir) {
+    opts.logsDir = await projectcommon.getOrCreateDefaultLogsDir();
+  }
+  if (!opts.logger) {
+    opts.logger = log.createDefaultLogger(opts.logsPrefix);
+  }
+
+  // Register default commands
+  const commandMap: Record<string, types.CommandDefinition> = {
+    ...installDefaultYesodCommands(opts.logger.child("yesod")),
+    ...installYesodSecretsCommands(opts.logger.child("yesodsecrets")),
+  };
   for (const [name, def] of Object.entries(opts.commands)) {
     commandMap[name] = def;
   }
@@ -39,20 +53,17 @@ export async function main(opts: types.InstanceOptions): Promise<void> {
   }
 
   // Make log file, set it for the whole process and start teeing
-  const logFilePath = await makeLogFile(
-    opts.logPrefix ?? "YESOD",
-    opts.logsDir,
-  );
+  const logFilePath = await makeLogFile(opts.logsPrefix, opts.logsDir);
   process.env.YESOD_LOG_FILE = logFilePath;
-  console.log(`[${opts.logPrefix}] Logging to ${logFilePath}`);
+  console.log(`[${opts.logsPrefix}] Logging to ${logFilePath}`);
   const stopTeeingToLogFile = startTee(logFilePath);
 
   // Install handlers
-  installSignalHandler();
-  installUncaughtExceptionHandler();
-  installExitHandler({
-    logsPrefix: opts.logPrefix ?? "YESOD",
-    logsDir: opts.logsDir ?? path.join(process.cwd(), DEFAULT_LOGS_DIR),
+  await installSignalHandler();
+  await installUncaughtExceptionHandler();
+  await installExitHandler({
+    logsPrefix: opts.logsPrefix,
+    logsDir: opts.logsDir,
     logFilePath,
     stopTeeingToLogFile,
     onExit: opts.onExit,
@@ -69,20 +80,20 @@ export async function main(opts: types.InstanceOptions): Promise<void> {
     // Validate commands before executing
     const errors = runner.validateStatements(statements, commandMap);
     if (errors.length > 0) {
-      logger.error(`Validation failed with ${errors.length} error(s):`);
+      opts.logger.error(`Validation failed with ${errors.length} error(s):`);
       for (const err of errors) {
-        logger.error(`  - ${err}`);
+        opts.logger.error(`  - ${err}`);
       }
       throw new Error(`Validation failed: ${errors.join("; ")}`);
     }
 
     // Execute and log summary
     const result = await runner.executeStatements(
-      logger,
+      opts.logger,
       statements,
       commandMap,
     );
-    runner.logExecutionSummary(logger, result);
+    runner.logExecutionSummary(opts.logger, result);
   } catch (err) {
     // If the error is not a known ShellError, we don't know how to handle it.
     // Just rethrow
@@ -90,7 +101,7 @@ export async function main(opts: types.InstanceOptions): Promise<void> {
       throw err;
     }
 
-    logger.error(sh.humanizeShellError(err));
+    opts.logger.error(sh.humanizeShellError(err));
     process.exit(1);
   }
 
@@ -164,17 +175,12 @@ async function installSignalHandler(): Promise<void> {
 // makeLogFile creates a log file in logsDir, returning the path to the log
 // file
 async function makeLogFile(
-  logPrefix: string,
-  logsDir?: string,
+  logsPrefix: string,
+  logsDir: string,
 ): Promise<string> {
   // Create logs directory if it doesn't exist
-  logsDir = logsDir ?? path.join(process.cwd(), DEFAULT_LOGS_DIR);
-  fs.mkdirSync(logsDir ?? path.join(logsDir, DEFAULT_LOGS_DIR), {
-    recursive: true,
-  });
-
   // Create log file name with timestamp, username, and invocation ID
-  const logFileName = `${logPrefix}_${dayjs().format("YYMMDDHHmmss")}_${os.userInfo().username}_${INVOCATIONID}.log`;
+  const logFileName = `${logsPrefix}_${dayjs().format("YYMMDDHHmmss")}_${os.userInfo().username}_${INVOCATIONID}.log`;
 
   return path.join(logsDir, logFileName);
 }
@@ -190,7 +196,9 @@ function startTee(logFilePath: string): () => void {
   const processStdioStreams = [process.stdout, process.stderr];
 
   // Save original stream writers
-  const originalProcessStdioWriters = processStdioStreams.map((s) => s.write);
+  const originalProcessStdioWriters = processStdioStreams.map((s) =>
+    s.write.bind(s),
+  );
 
   // For each stream, override the write method to write to both the log file
   // and the original stream. Essentially, making a "tee"
@@ -225,14 +233,106 @@ function startTee(logFilePath: string): () => void {
 // printInvocationReceipt prints a receipt of the invocation to stdout and
 // copies it to the clipboard in an acceptable format
 async function printInvocationReceipt(args: string[], showSuccess: boolean) {
-  const quiet$$ = sh.$$({ quiet: true });
-  const repoInfo = `${(await quiet$$`basename $(git rev-parse --show-toplevel)`).stdout.toString().trim()}:${(await quiet$$`git rev-parse --abbrev-ref HEAD`).stdout.toString().trim()}:${(await quiet$$`git rev-parse --short HEAD`).stdout.toString().trim()}`;
+  // const quiet$$ = sh.$$({ quiet: true });
+  const repoName = (
+    await sh.$q`basename $(git rev-parse --show-toplevel)`.text()
+  ).trim();
+  // HEAD does not resolve before the first commit (e.g., right after `git init`)
+  // - Read stdout, since text() includes stderr
+  const branch = (
+    await sh.$q`git rev-parse --abbrev-ref HEAD`.nothrow()
+  ).stdout.trim();
+  const shortCommitHash =
+    (await sh.$q`git rev-parse --short HEAD`.nothrow()).stdout.trim() ||
+    "nocommits";
+  const repoInfo = `${repoName}:${branch}:${shortCommitHash}`;
   const invocationBlock = `// ${INVOCATIONID}
 // ${repoInfo}${showSuccess ? "\n// RAN SUCCESSFULLY" : ""}
 ./x ${quoteArgs(args)}`;
   console.log(`\n${invocationBlock}\n`);
   // Copy to clipboard for easy pasting into notes
-  await quiet$$`echo ${invocationBlock} | pbcopy`;
+  await sh.$q`echo ${invocationBlock} | pbcopy`;
+}
+
+// Get a required named arg or die a horrible death
+function mustGetNamedArg(
+  named: Record<string, string | undefined>,
+  name: string,
+): string {
+  const value = named[name];
+  if (!value) {
+    throw new Error(`Missing required argument: ${name}`);
+  }
+  return value;
+}
+
+// Install commands for the YesodSecrets subsystem
+function installYesodSecretsCommands(
+  logger: log.Logger,
+): Record<string, types.CommandDefinition> {
+  return {
+    "yesod:install-keypair": {
+      description: "Generate a YesodSecrets keypair for this project",
+      action: async () => await secrets.generateAndInstallKeypair(logger),
+    },
+    "yesod:install-store": {
+      description: "Create the YesodSecrets store in this Git repo",
+      action: async () => await secrets.initAndInstallSecretStore(logger),
+    },
+    "yesod:unlock-store": {
+      description:
+        "Decrypt the YesodSecrets store into a temporary unlocked file",
+      argsDescription: ["REQUIRED outpath: Where to write the unlocked file"],
+      action: async (_positional, named) =>
+        await secrets.unlockStore(logger, mustGetNamedArg(named, "outpath")),
+    },
+    "yesod:lock-store": {
+      description:
+        "Encrypt the YesodSecrets unlocked file from the temporary unlocked file (i.e., the result of unlock-store)",
+      argsDescription: [
+        "REQUIRED inpath: Path to the unlocked file to encrypt and store in the YesodSecrets store (i.e., the result of unlock-store)",
+      ],
+      action: async (_positional, named) =>
+        await secrets.lockStore(logger, mustGetNamedArg(named, "inpath")),
+    },
+    "yesod:print-pubkeyshorthash": {
+      description:
+        "Print the PubKeyShortHash of the installed YesodSecrets keypair for this Git project",
+      action: async () => await secrets.printPubKeyShortHash(),
+    },
+  };
+}
+
+function installDefaultYesodCommands(
+  logger: log.Logger,
+): Record<string, types.CommandDefinition> {
+  return {
+    "yesod:install-x": {
+      description: "Install the ./x script into this Git project",
+      action: async () => {
+        // Add a file at root called ./x
+        const xFilePath = path.join(
+          await projectcommon.getGitProjectRoot(),
+          "x",
+        );
+        // Nuke it if it already exists
+        if (fs.existsSync(xFilePath)) {
+          fs.unlinkSync(xFilePath);
+        }
+        // Write
+        fs.writeFileSync(
+          xFilePath,
+          `#!/usr/bin/env bash
+SCRIPT_DIR="$(dirname "$(realpath "\${BASH_SOURCE[0]}")")"
+(cd "\${SCRIPT_DIR}"/instigator && yarn tsx src/index.ts "$@")
+`,
+        );
+        // Make it executable
+        fs.chmodSync(xFilePath, 0o755);
+        logger.info(`Installed ./x script at ${xFilePath}`);
+      },
+    },
+  };
 }
 
 // Single-quote each arg so the receipt can be pasted back into a shell
