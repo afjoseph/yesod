@@ -17,6 +17,19 @@ export async function getGitProjectRoot(): Promise<string> {
   return (await sh.$q`git rev-parse --show-toplevel`.text()).trim();
 }
 
+export async function tryGetGitHeadCommitHash(): Promise<string> {
+  // XXX <29-12-2026,afjoseph> Without `--verify`, Git will print just HEAD if
+  // the repo has no commits (which is the case in the test suite)
+  const ret = await sh.$q`git rev-parse --verify HEAD`.nothrow();
+  if (ret.exitCode !== 0) {
+    return "nohead";
+  }
+  if (ret.stdout.trim().length === 0) {
+    return "nohead";
+  }
+  return ret.stdout.trim();
+}
+
 export async function getGitProjectName(): Promise<string> {
   // Get .git directory
   const gitCommonDir = (

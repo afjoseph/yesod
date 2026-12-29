@@ -7,6 +7,13 @@ export class GrantRefusedError extends Error {}
 // UnlockedStore does not exist
 export class UnlockedStoreDoesNotExistError extends Error {}
 
+export class BadUnlockedStoreError extends Error {}
+
+// UnlockedStore is stale (i.e., it's decryptedAtUnixMillis is older than an
+// hour from now, or decryptedAtCommitHash is not the same as the current
+// commit hash). Be mindful this error can only happen when calling lockStore()
+export class StaleUnlockedStoreError extends Error {}
+
 // resolveSecrets() was called without a live session
 export class NoSessionError extends Error {}
 
@@ -79,5 +86,17 @@ export interface SecretChange {
 // JSON.stringify doesn't work with Map
 export interface UnlockedStore {
   secrets: Record<string, string>;
+  pleaseignorethis: UnlockedStoreMetadata;
+}
+
+// Represents the metadata of an UnlockedStore, which stores information on
+// when unlockStore() was created
+export interface UnlockedStoreMetadata {
   checksums: Record<string, string>;
+  // The unixmillis timestamp when unlockStore() was called and this
+  // UnlockedStore was created
+  decryptedAtUnixMillis: number;
+  // The commit hash of the repo when unlockStore() was called and this
+  // UnlockedStore was created
+  decryptedOnCommitHash: string;
 }

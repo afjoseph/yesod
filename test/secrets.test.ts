@@ -121,6 +121,10 @@ async function mustGenerateTestKeypairsForUsers<U extends string>(
       recursive: true,
       force: true,
     });
+    // Nuke session from OSX keychain
+    await sh.$q({
+      nothrow: true,
+    })`security delete-generic-password -s yesod -a ${REPO_NAME}`;
     // Set what prompts returns
     prompts.username = username;
     // Generate and install keypair for each
@@ -186,7 +190,7 @@ void describe("SecretStore", () => {
     }
   });
 
-  void it("should init an YesodSecretsStore with one admin and no secrets", async () => {
+  void it("should init a templated YesodSecretsStore", async () => {
     // Pretend we're at a git repo
     const repoDir = await setGitProjectRootAsTmpDir();
     await sh.withDir(repoDir, async () => {
@@ -211,7 +215,9 @@ void describe("SecretStore", () => {
             .trim(),
         },
       });
-      expect(storeConfig.secrets).toEqual({});
+      expect(storeConfig.secrets).toEqual({
+        MY_FIRST_SECRET: { allowedGroups: ["admin"], allowedUsers: [] },
+      });
     });
   });
 
@@ -262,11 +268,13 @@ void describe("SecretStore", () => {
       const unlockedStore = await common.parseUnlockedStore(
         unlockedPathIn(repoDir),
       );
-      // Expect an empty secret
+      // Expect an empty secret, next to the empty template
       expect(unlockedStore.secrets).toEqual({
+        MY_FIRST_SECRET: "",
         db_password: "",
       });
-      expect(unlockedStore.checksums).toEqual({
+      expect(unlockedStore.pleaseignorethis.checksums).toEqual({
+        MY_FIRST_SECRET: "",
         db_password: "",
       });
       // Amend the secret
@@ -286,10 +294,12 @@ void describe("SecretStore", () => {
       );
       // Expect the secret to be present
       expect(unlockedStore2.secrets).toEqual({
+        MY_FIRST_SECRET: "",
         db_password: "bunnyfoofoo",
       });
       // Expect the checksum to be present
-      expect(unlockedStore2.checksums).toEqual({
+      expect(unlockedStore2.pleaseignorethis.checksums).toEqual({
+        MY_FIRST_SECRET: "",
         db_password: common.hashWithBlake2b("bunnyfoofoo"),
       });
 
@@ -304,7 +314,7 @@ void describe("SecretStore", () => {
       );
       // Expect the secret to be absent, not empty
       expect(bobUnlockedStore.secrets).toEqual({});
-      expect(bobUnlockedStore.checksums).toEqual({});
+      expect(bobUnlockedStore.pleaseignorethis.checksums).toEqual({});
       // Expect the .age file itself to be locked for Bob, regardless of what
       // config.json says
       expect(await common.decryptSecret("db_password", bobIdentity)).toEqual({
@@ -359,7 +369,11 @@ void describe("SecretStore", () => {
         unlockedStorePath,
         JSON.stringify({
           secrets: { db_password: "bunnyfoofoo" },
-          checksums: { db_password: "" },
+          pleaseignorethis: {
+            checksums: { db_password: "" },
+            decryptedAtUnixMillis: Date.now(),
+            decryptedOnCommitHash: "nohead",
+          },
         }),
       );
       await store.lockStore(logger, unlockedPathIn(repoDir));
@@ -375,7 +389,11 @@ void describe("SecretStore", () => {
       // Expect the secret to be locked
       expect(await common.parseUnlockedStore(unlockedPathIn(repoDir))).toEqual({
         secrets: {},
-        checksums: {},
+        pleaseignorethis: {
+          checksums: {},
+          decryptedAtUnixMillis: expect.any(Number),
+          decryptedOnCommitHash: "nohead",
+        },
       });
 
       // Re-lock as Alice, which grants Bob access
@@ -389,7 +407,11 @@ void describe("SecretStore", () => {
       await store.unlockStore(logger, unlockedPathIn(repoDir));
       expect(await common.parseUnlockedStore(unlockedPathIn(repoDir))).toEqual({
         secrets: { db_password: "bunnyfoofoo" },
-        checksums: { db_password: common.hashWithBlake2b("bunnyfoofoo") },
+        pleaseignorethis: {
+          checksums: { db_password: common.hashWithBlake2b("bunnyfoofoo") },
+          decryptedAtUnixMillis: expect.any(Number),
+          decryptedOnCommitHash: "nohead",
+        },
       });
     });
   });
@@ -416,7 +438,11 @@ void describe("SecretStore", () => {
         unlockedStorePath,
         JSON.stringify({
           secrets: { db_password: "bunnyfoofoo" },
-          checksums: { db_password: "" },
+          pleaseignorethis: {
+            checksums: { db_password: "" },
+            decryptedAtUnixMillis: Date.now(),
+            decryptedOnCommitHash: "nohead",
+          },
         }),
       );
       await store.lockStore(logger, unlockedPathIn(repoDir));
@@ -426,8 +452,11 @@ void describe("SecretStore", () => {
       const unlockedStore = await common.parseUnlockedStore(
         unlockedPathIn(repoDir),
       );
-      expect(unlockedStore.secrets).toEqual({ db_password: "bunnyfoofoo" });
-      unlockedStore.secrets["db_password"] = "fieldmice";
+      expect(unlockedStore.secrets).toEqual({
+        MY_FIRST_SECRET: "",
+        db_password: "bunnyfoofoo",
+      });
+      unlockedStore.secrets["db_password"] = "shahrukhkhan";
       fs.writeFileSync(
         unlockedStorePath,
         JSON.stringify(unlockedStore, null, 2),
@@ -437,8 +466,15 @@ void describe("SecretStore", () => {
       // Unlock again and expect the new value and checksum
       await store.unlockStore(logger, unlockedPathIn(repoDir));
       expect(await common.parseUnlockedStore(unlockedPathIn(repoDir))).toEqual({
-        secrets: { db_password: "fieldmice" },
-        checksums: { db_password: common.hashWithBlake2b("fieldmice") },
+        secrets: { MY_FIRST_SECRET: "", db_password: "shahrukhkhan" },
+        pleaseignorethis: {
+          checksums: {
+            MY_FIRST_SECRET: "",
+            db_password: common.hashWithBlake2b("shahrukhkhan"),
+          },
+          decryptedAtUnixMillis: expect.any(Number),
+          decryptedOnCommitHash: "nohead",
+        },
       });
     });
   });
@@ -478,7 +514,11 @@ void describe("SecretStore", () => {
         unlockedStorePath,
         JSON.stringify({
           secrets: { db_password: "bunnyfoofoo" },
-          checksums: { db_password: "" },
+          pleaseignorethis: {
+            checksums: { db_password: "" },
+            decryptedAtUnixMillis: Date.now(),
+            decryptedOnCommitHash: "nohead",
+          },
         }),
       );
       await store.lockStore(logger, unlockedPathIn(repoDir));
@@ -496,7 +536,11 @@ void describe("SecretStore", () => {
       );
       expect(bobUnlockedStore).toEqual({
         secrets: { api_key: "" },
-        checksums: { api_key: "" },
+        pleaseignorethis: {
+          checksums: { api_key: "" },
+          decryptedAtUnixMillis: expect.any(Number),
+          decryptedOnCommitHash: "nohead",
+        },
       });
       // Add a value for it and lock
       bobUnlockedStore.secrets["api_key"] = "bobskey";
@@ -524,6 +568,7 @@ void describe("SecretStore", () => {
       expect(
         (await common.parseUnlockedStore(unlockedPathIn(repoDir))).secrets,
       ).toEqual({
+        MY_FIRST_SECRET: "",
         db_password: "bunnyfoofoo",
         api_key: "bobskey",
       });
@@ -567,7 +612,11 @@ void describe("SecretStore", () => {
         unlockedStorePath,
         JSON.stringify({
           secrets: { db_password: "bunnyfoofoo" },
-          checksums: { db_password: "" },
+          pleaseignorethis: {
+            checksums: { db_password: "" },
+            decryptedAtUnixMillis: Date.now(),
+            decryptedOnCommitHash: "nohead",
+          },
         }),
       );
       await store.lockStore(logger, unlockedPathIn(repoDir));
@@ -636,7 +685,14 @@ void describe("SecretStore", () => {
       const bobUnlockedStore = await common.parseUnlockedStore(
         unlockedPathIn(repoDir),
       );
-      expect(bobUnlockedStore).toEqual({ secrets: {}, checksums: {} });
+      expect(bobUnlockedStore).toEqual({
+        secrets: {},
+        pleaseignorethis: {
+          checksums: {},
+          decryptedAtUnixMillis: expect.any(Number),
+          decryptedOnCommitHash: "nohead",
+        },
+      });
       // Expect a lock without edits to pass and create nothing
       await store.lockStore(logger, unlockedPathIn(repoDir));
       const secretFilePath = path.join(
@@ -665,8 +721,12 @@ void describe("SecretStore", () => {
         unlockedPathIn(repoDir),
       );
       expect(aliceUnlockedStore).toEqual({
-        secrets: { no_bobs_allowed: "" },
-        checksums: { no_bobs_allowed: "" },
+        secrets: { MY_FIRST_SECRET: "", no_bobs_allowed: "" },
+        pleaseignorethis: {
+          checksums: { MY_FIRST_SECRET: "", no_bobs_allowed: "" },
+          decryptedAtUnixMillis: expect.any(Number),
+          decryptedOnCommitHash: "nohead",
+        },
       });
       aliceUnlockedStore.secrets["no_bobs_allowed"] = "bunnyfoofoo";
       fs.writeFileSync(
@@ -680,7 +740,11 @@ void describe("SecretStore", () => {
       await store.unlockStore(logger, unlockedPathIn(repoDir));
       expect(await common.parseUnlockedStore(unlockedPathIn(repoDir))).toEqual({
         secrets: {},
-        checksums: {},
+        pleaseignorethis: {
+          checksums: {},
+          decryptedAtUnixMillis: expect.any(Number),
+          decryptedOnCommitHash: "nohead",
+        },
       });
       expect(
         await common.decryptSecret("no_bobs_allowed", bobIdentity),
@@ -693,6 +757,49 @@ void describe("SecretStore", () => {
     await expect(
       store.lockStore(logger, unlockedPathIn(emptyDir)),
     ).rejects.toBeInstanceOf(types.UnlockedStoreDoesNotExistError);
+  });
+
+  void it("should not lock a stale UnlockedStore (i.e., one that is too old or on another commit)", async () => {
+    // Pretend we're at a git repo
+    const repoDir = await setGitProjectRootAsTmpDir();
+    await sh.withDir(repoDir, async () => {
+      // Pretend to be a Git user
+      // XXX Keep this inside withDir(), else it commits to the Yesod repo itself
+      await sh.$q`git -c user.name=shahrukhkhan -c user.email=shahrukhkhan@srk.com commit --allow-empty -m test`;
+      // Generate keypairs for Alice and initialize the store
+      await mustGenerateTestKeypairsForUsers(["alice"]);
+      await store.initAndInstallSecretStore(logger);
+
+      // Unlock the store
+      await store.unlockStore(logger, unlockedPathIn(repoDir));
+
+      // Let's pretend 1 hour passed. To do that, rewrite decryptedAtUnixMillis
+      // in unlockedstore.json to be short
+      const unlockedStorePath = unlockedPathIn(repoDir);
+      const unlockedStore = await common.parseUnlockedStore(unlockedStorePath);
+      unlockedStore.pleaseignorethis.decryptedAtUnixMillis = 1;
+      fs.writeFileSync(unlockedStorePath, JSON.stringify(unlockedStore));
+      // Sleep for a bit
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      // Assert lockStore() rejects it
+      await expect(
+        store.lockStore(logger, unlockedPathIn(repoDir)),
+      ).rejects.toBeInstanceOf(types.StaleUnlockedStoreError);
+
+      // Restore the decryptedAtUnixMillis
+      unlockedStore.pleaseignorethis.decryptedAtUnixMillis = Date.now();
+      fs.writeFileSync(unlockedStorePath, JSON.stringify(unlockedStore));
+
+      // Pretend the UnlockStore is on a different commit
+      unlockedStore.pleaseignorethis.decryptedOnCommitHash = "shahrukhkhan";
+      fs.writeFileSync(unlockedStorePath, JSON.stringify(unlockedStore));
+
+      // Assert lockStore() rejects it
+      await expect(
+        store.lockStore(logger, unlockedPathIn(repoDir)),
+      ).rejects.toBeInstanceOf(types.StaleUnlockedStoreError);
+    });
   });
 });
 
@@ -724,7 +831,14 @@ void describe("resolveSecrets", () => {
       // Yes, this is a shortcut to using unlockStore()
       fs.writeFileSync(
         unlockedPathIn(repoDir),
-        JSON.stringify({ secrets: values, checksums: {} }),
+        JSON.stringify({
+          secrets: values,
+          pleaseignorethis: {
+            checksums: {},
+            decryptedAtUnixMillis: Date.now(),
+            decryptedOnCommitHash: "nohead",
+          },
+        }),
       );
       await store.lockStore(logger, unlockedPathIn(repoDir));
     });
@@ -736,24 +850,24 @@ void describe("resolveSecrets", () => {
     const repoDir = await mustSetupStoreWithValues({
       DB_USER: "app",
       DB_PASSWORD: password,
-      FIRST: "{{YESODSECRET__DB_USER}}",
+      FIRST: "{{FROMYESOD__DB_USER}}",
     });
     await sh.withDir(repoDir, async () => {
       await store.loadOrStartSession(logger);
       expect(
         await store.resolveSecrets(
-          "{{YESODSECRET__DB_USER}}:{{YESODSECRET__DB_PASSWORD}}@{{YESODSECRET__DB_USER}} {{YESODSECRET__FIRST}}",
+          "{{FROMYESOD__DB_USER}}:{{FROMYESOD__DB_PASSWORD}}@{{FROMYESOD__DB_USER}} {{FROMYESOD__FIRST}}",
         ),
-        // Be mindful {{YESODSECRET__FIRST}} technically should resolve to
-        // "{{YESODSECRET__DB_USER}}" and not do any weird recursive shit
-      ).toBe(`app:${password}@app {{YESODSECRET__DB_USER}}`);
+        // Be mindful {{FROMYESOD__FIRST}} technically should resolve to
+        // "{{FROMYESOD__DB_USER}}" and not do any weird recursive shit
+      ).toBe(`app:${password}@app {{FROMYESOD__DB_USER}}`);
     });
   });
 
   void it("should need a session only for text with placeholders", async () => {
     expect(await store.resolveSecrets("plain text")).toBe("plain text");
     await expect(
-      store.resolveSecrets("{{YESODSECRET__DB_PASSWORD}}"),
+      store.resolveSecrets("{{FROMYESOD__DB_PASSWORD}}"),
     ).rejects.toBeInstanceOf(types.NoSessionError);
   });
 
@@ -771,10 +885,10 @@ void describe("resolveSecrets", () => {
 
       await store.loadOrStartSession(logger);
       await expect(
-        store.resolveSecrets("{{YESODSECRET__NOPE}}"),
+        store.resolveSecrets("{{FROMYESOD__NOPE}}"),
       ).rejects.toBeInstanceOf(types.UnknownSecretError);
       await expect(
-        store.resolveSecrets("{{YESODSECRET__EMPTY}}"),
+        store.resolveSecrets("{{FROMYESOD__EMPTY}}"),
       ).rejects.toBeInstanceOf(types.SecretMissingError);
 
       // Bob has a keypair but DB_PASSWORD was not encrypted to it
@@ -782,7 +896,7 @@ void describe("resolveSecrets", () => {
       await mustGenerateTestKeypairsForUsers(["bob"]);
       await store.loadOrStartSession(logger);
       await expect(
-        store.resolveSecrets("{{YESODSECRET__DB_PASSWORD}}"),
+        store.resolveSecrets("{{FROMYESOD__DB_PASSWORD}}"),
       ).rejects.toBeInstanceOf(types.SecretLockedError);
     });
   });

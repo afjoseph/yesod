@@ -6,6 +6,9 @@ import * as age from "age-encryption";
 import * as projectcommon from "../common.ts";
 
 export const USERGROUP_ADMIN = "admin";
+// An UnlockedStore will stay fresh for this long, before it is considered
+// stale and cannot be locked again
+export const UNLOCKEDSTORE_MAX_AGE_MILLIS = 60 * 60 * 1000;
 
 export async function getSecretStorePath(): Promise<string> {
   return path.join(await projectcommon.getGitProjectRoot(), ".yesod");

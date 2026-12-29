@@ -155,7 +155,7 @@ The typical flow is to:
 - Run `./x '(yesod:install-store)'` to initialize and place a
   YesodSecretsStore in $ROOT/.yesodsecrets
     - Now we have a store with a single user (the current user, who is also the
-      admin) and no secrets
+      admin) and MY_FIRST_SECRET, an admin-only template secret with no value
     - The admin (or whomever) can edit $ROOT/.yesod/config.json to
       add/modify users and secrets
     - Each secret is stored in its own file,
@@ -205,14 +205,70 @@ looks like:
       "secrets": {
         "DB_PASSWORD": "supersecretpassword"
       },
-      "checksums": {
-        "DB_PASSWORD": "blake2b512checksum"
+      "pleaseignorethis": {
+        "checksums": {
+          "DB_PASSWORD": "blake2b512checksum"
+        },
+        "decryptedAtUnixMillis": 1660161120000,
+        "decryptedOnCommitHash": "36aa18b..."
       }
     }
 
-Alice can modify the above yesodstore.unlocked.json (without touching the
-checksum) then run lockStore() to re-encrypt the secrets and write them back
-to the store
+Alice can modify the above yesodstore.unlocked.json (without touching
+pleaseignorethis) then run lockStore() to re-encrypt the secrets and write
+them back to the store
+
+lockStore() rejects a yesodstore.unlocked.json that:
+- Was unlocked over an hour ago
+- Was unlocked on a different commit than the current HEAD
+
+In both cases, delete it, re-run unlockStore() and redo the edits
+
+### Resolving secrets in your project configurations
+
+Assume you have a file `$ROOT/infraconfig.yaml` that has a connection string
+for your DB. With Yesod, your file can be written like this:
+
+    // $ROOT/infraconfig.yaml
+    ...
+    ...
+    DBConnString: {{FROMYESOD__MY_AWESOME_DB_CONNSTRING}}
+
+Assume you wanna save your DB connection string, which is a very secret value,
+in your YesodSecrets store and use it in a Yesod command. You can do so like
+this
+
+    import * as yesod from "yesod"
+    import * as log from "yesod/log"
+    import * as secrets from "yesod/secrets"
+
+    const logger = log.createDefaultLogger("MYPROJECT")
+
+    await yesod.main({
+        commands: {
+          "migrate-db": {
+            description: "Run the DB migrations",
+            action: async () => {
+                // Asks for your keypair's passphrase if there's no live session
+                await secrets.loadOrStartSession(logger)
+                // => "postgres://app:supersecretpassword@localhost/mydb"
+                const dbUrl = await secrets.resolveSecrets(
+                    "postgres://app:{{FROMYESOD__DB_PASSWORD}}@localhost/mydb",
+                )
+                // Use dbUrl
+            },
+          },
+        },
+    })
+
+`loadOrStartSession()` needs a TTY. It saves the session in the OSX keychain
+for an hour, so you're not asked for the passphrase on every run
+
+`resolveSecrets()` throws if:
+- There's no live session
+- The secret is not in config.json
+- The secret is in config.json but has no value yet
+- You have no access to the secret
 
 ### On users with no access
 
@@ -222,7 +278,11 @@ he'll get an yesodstore.unlocked.json that looks like:
     // /tmp/yesodstore.unlocked.json
     {
       "secrets": {},
-      "checksums": {}
+      "pleaseignorethis": {
+        "checksums": {},
+        "decryptedAtUnixMillis": 1660161120000,
+        "decryptedOnCommitHash": "36aa18b..."
+      }
     }
 
 Victor cannot modify DB_PASSWORD (or any secrets actually at this point)
@@ -272,9 +332,13 @@ will look different. Assume Alice or Bob runs unlockStore(), they'll get:
         "DB_PASSWORD": "supersecretpassword",
         "API_KEY": ""
       },
-      "checksums": {
-        "DB_PASSWORD": "blake2b512checksum",
-        "API_KEY": ""
+      "pleaseignorethis": {
+        "checksums": {
+          "DB_PASSWORD": "blake2b512checksum",
+          "API_KEY": ""
+        },
+        "decryptedAtUnixMillis": 1660161120000,
+        "decryptedOnCommitHash": "36aa18b..."
       }
     }
 
@@ -289,8 +353,12 @@ If Victor runs unlockStore(), he'll get:
       "secrets": {
         "API_KEY": ""
       },
-      "checksums": {
-        "API_KEY": ""
+      "pleaseignorethis": {
+        "checksums": {
+          "API_KEY": ""
+        },
+        "decryptedAtUnixMillis": 1660161120000,
+        "decryptedOnCommitHash": "36aa18b..."
       }
     }
 
@@ -346,9 +414,13 @@ an yesodstore.unlocked.json that looks like:
         "DB_PASSWORD": "supersecretpassword",
         "API_KEY": "whatever"
       },
-      "checksums": {
-        "DB_PASSWORD": "blake2b512(DB_PASSWORD)",
-        "API_KEY": "blake2b512(API_KEY)"
+      "pleaseignorethis": {
+        "checksums": {
+          "DB_PASSWORD": "blake2b512(DB_PASSWORD)",
+          "API_KEY": "blake2b512(API_KEY)"
+        },
+        "decryptedAtUnixMillis": 1660161120000,
+        "decryptedOnCommitHash": "36aa18b..."
       }
     }
 
@@ -358,8 +430,12 @@ an yesodstore.unlocked.json that looks like:
       "secrets": {
         "API_KEY": "whatever"
       },
-      "checksums": {
-        "API_KEY": "blake2b512(API_KEY)"
+      "pleaseignorethis": {
+        "checksums": {
+          "API_KEY": "blake2b512(API_KEY)"
+        },
+        "decryptedAtUnixMillis": 1660161120000,
+        "decryptedOnCommitHash": "36aa18b..."
       }
     }
 
@@ -414,6 +490,9 @@ whoever runs it has no access to
       approve new secrets for you, with `(yesod:print-pubkeyshorthash)`
 - `(yesod:install-store)`
     - Installs the YesodSecret store in your Git repo
+- `(yesod:login)`
+    - Starts a session that lasts an hour, or extends the live one to a full
+      hour, so `resolveSecrets()` works without unlocking the store
 - `(yesod:unlock-store outpath:/tmp/unlockedstore.json)`
     - Unlocks the YesodSecret store and dumps it to `outpath` with your
       installed keypair from `(yesod:install-keypair)`

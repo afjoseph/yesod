@@ -34,7 +34,14 @@ export async function initAndInstallSecretStore(
         pubkey: fs.readFileSync(pubKeyPath, "utf-8").trim(),
       },
     },
-    secrets: {},
+    // Template the secrets with something so a first-time user has an idea
+    // what's happening
+    secrets: {
+      MY_FIRST_SECRET: {
+        allowedGroups: [common.USERGROUP_ADMIN],
+        allowedUsers: [],
+      },
+    },
   };
 
   const storePath = await common.getSecretStorePath();
@@ -146,22 +153,17 @@ export async function unlockStore(
   // Ensure TTY
   await common.ensureTTY();
 
-  // Get installed keypair
-  const { username, privKeyPath } = await common.mustGetInstalledKeypair();
-  // Get passphrase from user
-  const keyPairPassphrase = await prompt.getKeypairPassphraseFromUser();
-  const identity = await common.mustDecryptIdentity(
-    privKeyPath,
-    keyPairPassphrase,
-  );
+  // Get username
+  const { username } = await common.mustGetInstalledKeypair();
+  // Start or load a secret session
+  const loadedSession = await loadOrStartSession(logger);
   // Open config
   const storeConfig = await common.mustGetInstalledSecretStoreConfig();
-
   // Read secrets that the user has access to
   const decryptedSecrets = await readAllowedSecretsFunc(
     storeConfig,
     username,
-    identity,
+    loadedSession.identity,
   );
   decryptedSecrets.forEach((readSecret, secretName) => {
     if (readSecret.type === "ok") {
@@ -189,24 +191,27 @@ export async function unlockStore(
           return [];
         }),
     ),
-    checksums: Object.fromEntries(
-      decryptedSecrets
-        .entries()
-        .flatMap(([secretName, readSecret]): [string, string][] => {
-          if (readSecret.type === "ok") {
-            return [[secretName, common.hashWithBlake2b(readSecret.value)]];
-          } else if (readSecret.type === "missing") {
-            return [[secretName, ""]];
-          } else if (readSecret.type === "locked") {
-            // Locked secrets are left out
-          }
-          return [];
-        }),
-    ),
+    pleaseignorethis: {
+      checksums: Object.fromEntries(
+        decryptedSecrets
+          .entries()
+          .flatMap(([secretName, readSecret]): [string, string][] => {
+            if (readSecret.type === "ok") {
+              return [[secretName, common.hashWithBlake2b(readSecret.value)]];
+            } else if (readSecret.type === "missing") {
+              return [[secretName, ""]];
+            } else if (readSecret.type === "locked") {
+              // Locked secrets are left out
+            }
+            return [];
+          }),
+      ),
+      decryptedAtUnixMillis: Date.now(),
+      decryptedOnCommitHash: await projectcommon.tryGetGitHeadCommitHash(),
+    },
   };
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify(unlockedStore, null, 2), {
-    flag: "wx",
     mode: 0o600,
   });
   logger.info(`Decrypted secrets written to ${outPath}`);
@@ -222,7 +227,8 @@ export async function lockStore(
     secretName: string,
   ): Promise<types.SecretChange | undefined> => {
     const secretValue = unlockedStore.secrets[secretName];
-    const checksumFromUnlockedStore = unlockedStore.checksums[secretName];
+    const checksumFromUnlockedStore =
+      unlockedStore.pleaseignorethis.checksums[secretName];
     // Not an edit when the value is:
     // - Absent (e.g., NO_VICTORS_ALLOWED_SECRET in Bob's yesodstore.unlocked.json.
     //   See README.md)
@@ -269,7 +275,10 @@ export async function lockStore(
       };
     }
     // Attempt to decrypt the secret
-    const decryptedSecret = await common.decryptSecret(secretName, identity);
+    const decryptedSecret = await common.decryptSecret(
+      secretName,
+      loadedSession.identity,
+    );
     if (decryptedSecret.type !== "ok") {
       // If the secret was edited, throw an error
       if (wasSecretEdited) {
@@ -343,31 +352,53 @@ export async function lockStore(
   } catch {
     // XXX <25-12-2026,afjoseph> Do not print errors: printing errors can
     // contain secrets in the unlocked store
-    throw new Error(`Invalid JSON at ${inPath}`);
+    throw new types.BadUnlockedStoreError(`Invalid JSON at ${inPath}`);
   }
   // Also be sure that all secrets are strings: Typescript can't guarantee that
   // since we're reading from a random-ass JSON file
   for (const [k, v] of Object.entries(unlockedStore.secrets)) {
     if (typeof v !== "string") {
-      throw new Error(`Secret ${k} is not a string in ${inPath}`);
+      throw new types.BadUnlockedStoreError(
+        `Secret ${k} is not a string in ${inPath}`,
+      );
     }
+  }
+  // Make sure UnlockedStore is not stale
+  if (
+    !unlockedStore.pleaseignorethis ||
+    !unlockedStore.pleaseignorethis.decryptedAtUnixMillis ||
+    !unlockedStore.pleaseignorethis.decryptedOnCommitHash
+  ) {
+    throw new types.BadUnlockedStoreError(
+      `Unlocked store file at ${inPath} has missing pleaseignorethis metadata`,
+    );
+  }
+  if (
+    Date.now() - unlockedStore.pleaseignorethis.decryptedAtUnixMillis >
+    common.UNLOCKEDSTORE_MAX_AGE_MILLIS
+  ) {
+    throw new types.StaleUnlockedStoreError(
+      `Unlocked store file at ${inPath} is stale. Delete it and re-run unlockStore()`,
+    );
+  }
+  if (
+    (await projectcommon.tryGetGitHeadCommitHash()) !==
+    unlockedStore.pleaseignorethis.decryptedOnCommitHash
+  ) {
+    throw new types.StaleUnlockedStoreError(
+      `Unlocked store file at ${inPath} was decrypted on a different commit. Delete it and re-run unlockStore()`,
+    );
   }
 
   // Get installed keypair
-  const { username, privKeyPath } = await common.mustGetInstalledKeypair();
-  // Get passphrase from user
-  const keyPairPassphrase = await prompt.getKeypairPassphraseFromUser();
-  // Decrypt identity
-  const identity = await common.mustDecryptIdentity(
-    privKeyPath,
-    keyPairPassphrase,
-  );
+  const { username } = await common.mustGetInstalledKeypair();
+  // Start or load a secret session
+  const loadedSession = await loadOrStartSession(logger);
   // Get store config
   const storeConfig = await common.mustGetInstalledSecretStoreConfig();
-
   // Double-check that the pubkey in config.json matches the pubkey for this
   // user
-  const myPubKey = await age.identityToRecipient(identity);
+  const myPubKey = await age.identityToRecipient(loadedSession.identity);
   if (storeConfig.users[username]?.pubkey !== myPubKey) {
     throw new Error(`config.json does not have a pubkey for ${username}`);
   }
@@ -451,6 +482,9 @@ export async function lockStore(
   logger.info(`Secrets locked and written to store and unlocked file removed`);
 }
 
+// Load or start a YesodSecrets session. If a saved session existsin the OSX
+// chain, it will be loaded. Otherwise, a new session will be started and saved
+// to the OSX keychain.
 export async function loadOrStartSession(
   logger: log.Logger,
 ): Promise<session.Session> {
@@ -471,8 +505,21 @@ export async function loadOrStartSession(
   return ret;
 }
 
+// Start a session, or extend the live one to a full hour from now
+export async function login(logger: log.Logger): Promise<void> {
+  const { identity } = await loadOrStartSession(logger);
+  const { expiresAt } = await session.saveSession(identity);
+  logger.info(
+    `YesodSecrets session valid until ${new Date(expiresAt).toLocaleTimeString()}`,
+  );
+}
+
+// Given a string, resolve all secrets in the form of
+// {{FROMYESOD__MY_SECRET}} and return the string with the secrets replaced
+// with their decrypted values. If a secret cannot be decrypted, an error will
+// be thrown
 export async function resolveSecrets(text: string): Promise<string> {
-  const regex = /\{\{YESODSECRET__([A-Za-z0-9_-]+)\}\}/g;
+  const regex = /\{\{FROMYESOD__([A-Za-z0-9_-]+)\}\}/g;
   const uniqueMatches = new Set(Array.from(text.matchAll(regex), (m) => m[1]!));
   // Not `!text.matchAll()`: an iterator is always truthy
   if (uniqueMatches.size === 0) {
@@ -483,7 +530,7 @@ export async function resolveSecrets(text: string): Promise<string> {
   const savedSession = await session.loadSavedSession();
   if (!savedSession) {
     throw new types.NoSessionError(
-      `No saved YesodSecrets session found. Call loadOrStartSession()`,
+      `No saved YesodSecrets session found. Run (yesod:login) or call loadOrStartSession()`,
     );
   }
 

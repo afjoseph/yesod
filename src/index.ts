@@ -279,6 +279,11 @@ function installYesodSecretsCommands(
       description: "Create the YesodSecrets store in this Git repo",
       action: async () => await secrets.initAndInstallSecretStore(logger),
     },
+    "yesod:login": {
+      description:
+        "Start a YesodSecrets session, or extend the live one, without unlocking the store",
+      action: async () => await secrets.login(logger),
+    },
     "yesod:unlock-store": {
       description:
         "Decrypt the YesodSecrets store into a temporary unlocked file",
