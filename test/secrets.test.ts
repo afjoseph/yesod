@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import type { Logger } from "../src/log.ts";
+import type { SecretStoreConfig } from "../src/secrets/types.ts";
 
 // Mock stuff
 const prompts = {
@@ -138,6 +139,25 @@ async function mustGenerateTestKeypairsForUsers<U extends string>(
   return identities;
 }
 
+// Add a user to storeConfig and commit their pubkey to the store, like an
+// admin onboarding them would
+// - e.g., writes $ROOT/.yesod/pubkeys/bob.pub
+// - Caller still writes config.json
+async function mustAddUserToStore(
+  storeConfig: SecretStoreConfig,
+  username: string,
+  group: string,
+  pubkey: string,
+): Promise<void> {
+  const pubkeyPath = await common.getStorePubKeyPathForUser(username);
+  fs.mkdirSync(path.dirname(pubkeyPath), { recursive: true });
+  fs.writeFileSync(pubkeyPath, `${pubkey}\n`);
+  storeConfig.users[username] = {
+    group,
+    pubkeyshorthash: common.getPubKeyShortHash(pubkey),
+  };
+}
+
 before(async () => {
   // Make ensureTTY() happy
   process.stdin.isTTY = true;
@@ -207,14 +227,27 @@ void describe("SecretStore", () => {
       // Get config
       const storeConfig = await common.mustGetInstalledSecretStoreConfig();
       expect(storeConfig.name).toBe("yesod-secretstore-test");
+      const alicePubKey = fs
+        .readFileSync(await common.getPubKeyPathForUser("alice"), "utf-8")
+        .trim();
       expect(storeConfig.users).toEqual({
         alice: {
           group: "admin",
-          pubkey: fs
-            .readFileSync(await common.getPubKeyPathForUser("alice"), "utf-8")
-            .trim(),
+          pubkeyshorthash: common.getPubKeyShortHash(alicePubKey),
         },
       });
+      expect(storeConfig.users["alice"]!.pubkeyshorthash).toMatch(
+        /^[0-9a-f]{16}$/,
+      );
+      // Expect the full pubkey committed next to config.json
+      expect(
+        fs
+          .readFileSync(
+            await common.getStorePubKeyPathForUser("alice"),
+            "utf-8",
+          )
+          .trim(),
+      ).toBe(alicePubKey);
       expect(storeConfig.secrets).toEqual({
         MY_FIRST_SECRET: { allowedGroups: ["admin"], allowedUsers: [] },
       });
@@ -248,10 +281,7 @@ void describe("SecretStore", () => {
       // Get config
       const storeConfig = await common.mustGetInstalledSecretStoreConfig();
       // Add Bob as a user, but don't give him access to the secret
-      storeConfig.users["bob"] = {
-        group: "dev",
-        pubkey: bobPubKey,
-      };
+      await mustAddUserToStore(storeConfig, "bob", "dev", bobPubKey);
       // Add a secret that only Alice can access
       storeConfig.secrets["db_password"] = {
         allowedGroups: ["admin"],
@@ -354,7 +384,7 @@ void describe("SecretStore", () => {
       await setHomeAsTmpDirForUser("alice");
       await store.initAndInstallSecretStore(logger);
       const storeConfig = await common.mustGetInstalledSecretStoreConfig();
-      storeConfig.users["bob"] = { group: "dev", pubkey: bobPubKey };
+      await mustAddUserToStore(storeConfig, "bob", "dev", bobPubKey);
       storeConfig.secrets["db_password"] = {
         allowedGroups: ["admin"],
         allowedUsers: [],
@@ -495,7 +525,7 @@ void describe("SecretStore", () => {
       await setHomeAsTmpDirForUser("alice");
       await store.initAndInstallSecretStore(logger);
       const storeConfig = await common.mustGetInstalledSecretStoreConfig();
-      storeConfig.users["bob"] = { group: "dev", pubkey: bobPubKey };
+      await mustAddUserToStore(storeConfig, "bob", "dev", bobPubKey);
       storeConfig.secrets["db_password"] = {
         allowedGroups: ["admin"],
         allowedUsers: [],
@@ -598,7 +628,7 @@ void describe("SecretStore", () => {
       await setHomeAsTmpDirForUser("alice");
       await store.initAndInstallSecretStore(logger);
       const storeConfig = await common.mustGetInstalledSecretStoreConfig();
-      storeConfig.users["bob"] = { group: "dev", pubkey: bobPubKey };
+      await mustAddUserToStore(storeConfig, "bob", "dev", bobPubKey);
       storeConfig.secrets["db_password"] = {
         allowedGroups: ["admin"],
         allowedUsers: [],
@@ -647,6 +677,67 @@ void describe("SecretStore", () => {
     });
   });
 
+  void it("should not lock when a store pubkey does not match its pubkeyshorthash", async () => {
+    // Pretend we're at a git repo
+    const repoDir = await setGitProjectRootAsTmpDir();
+    await sh.withDir(repoDir, async () => {
+      const unlockedStorePath = unlockedPathIn(repoDir);
+
+      // Generate keypairs for Alice the admin, Bob the dev and Zendaya the
+      // attacker
+      await mustGenerateTestKeypairsForUsers(["alice", "bob", "zendaya"]);
+      const zendayaPubKey = fs
+        .readFileSync(await common.getPubKeyPathForUser("zendaya"), "utf-8")
+        .trim();
+      await setHomeAsTmpDirForUser("bob");
+      const bobPubKey = fs
+        .readFileSync(await common.getPubKeyPathForUser("bob"), "utf-8")
+        .trim();
+
+      // As Alice, add Bob and a secret he can access
+      await setHomeAsTmpDirForUser("alice");
+      await store.initAndInstallSecretStore(logger);
+      const storeConfig = await common.mustGetInstalledSecretStoreConfig();
+      await mustAddUserToStore(storeConfig, "bob", "dev", bobPubKey);
+      storeConfig.secrets["db_password"] = {
+        allowedGroups: ["admin"],
+        allowedUsers: ["bob"],
+      };
+      fs.writeFileSync(
+        path.join(await common.getSecretStorePath(), "config.json"),
+        JSON.stringify(storeConfig, null, 2),
+      );
+
+      // Pretend Zendaya swapped pubkeys/bob.pub for their own key, but left
+      // config.json alone
+      fs.writeFileSync(
+        await common.getStorePubKeyPathForUser("bob"),
+        `${zendayaPubKey}\n`,
+      );
+
+      // Expect lockStore() to die before encrypting anything
+      fs.writeFileSync(
+        unlockedStorePath,
+        JSON.stringify({
+          secrets: { db_password: "bunnyfoofoo" },
+          pleaseignorethis: {
+            checksums: { db_password: "" },
+            decryptedAtUnixMillis: Date.now(),
+            decryptedOnCommitHash: "nohead",
+          },
+        }),
+      );
+      await expect(
+        store.lockStore(logger, unlockedStorePath),
+      ).rejects.toBeInstanceOf(types.PubKeyShortHashMismatchError);
+      expect(
+        fs.existsSync(
+          path.join(await common.getSecretStorePath(), "db_password.age"),
+        ),
+      ).toBe(false);
+    });
+  });
+
   void it("should let a user add a secret they can't access to config.json, but not set its value", async () => {
     // Pretend we're at a git repo
     const repoDir = await setGitProjectRootAsTmpDir();
@@ -666,7 +757,7 @@ void describe("SecretStore", () => {
       await setHomeAsTmpDirForUser("alice");
       await store.initAndInstallSecretStore(logger);
       const storeConfig = await common.mustGetInstalledSecretStoreConfig();
-      storeConfig.users["bob"] = { group: "dev", pubkey: bobPubKey };
+      await mustAddUserToStore(storeConfig, "bob", "dev", bobPubKey);
       const configPath = path.join(
         await common.getSecretStorePath(),
         "config.json",

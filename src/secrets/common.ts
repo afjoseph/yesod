@@ -82,6 +82,12 @@ export async function mustGetInstalledSecretStoreConfig(): Promise<types.SecretS
       throw new Error(`Invalid secret name in config.json: ${secretName}`);
     }
   }
+  // Validate that filenames are /^[a-zA-Z0-9_-]+$/
+  for (const username of Object.keys(config.users)) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(username)) {
+      throw new Error(`Invalid username in config.json: ${username}`);
+    }
+  }
 
   return config;
 }
@@ -171,7 +177,8 @@ export function hashWithBlake2b(input: string): string {
 }
 
 export function getPubKeyShortHash(pubkey: string): string {
-  return hashWithBlake2b(pubkey).slice(0, 8);
+  // 16 hex chars == 8 bytes == 64 bits
+  return hashWithBlake2b(pubkey).slice(0, 16);
 }
 
 export function isSecretAllowedForUser(
@@ -208,4 +215,39 @@ export async function parseUnlockedStore(
 ): Promise<types.UnlockedStore> {
   const unlockedText = fs.readFileSync(inPath, "utf-8");
   return JSON.parse(unlockedText) as types.UnlockedStore;
+}
+
+// Returns $ROOT/.yesod/pubkeys/<username>.pub
+export async function getStorePubKeyPathForUser(
+  username: string,
+): Promise<string> {
+  return path.join(await getSecretStorePath(), "pubkeys", `${username}.pub`);
+}
+
+export async function mustGetStorePubKeyForUser(
+  config: types.SecretStoreConfig,
+  username: string,
+): Promise<string> {
+  // Make sure the user is in the config
+  const user = config.users[username];
+  if (!user) {
+    throw new Error(`User ${username} not found in secret store config`);
+  }
+  // Make sure the pubkey file exists
+  const pubkeyPath = await getStorePubKeyPathForUser(username);
+  if (!fs.existsSync(pubkeyPath)) {
+    throw new Error(
+      `Public key for user ${username} not found at ${pubkeyPath}`,
+    );
+  }
+  // Make sure PubKeyShortHash belongs to the user's public key
+  const pubkey = fs.readFileSync(pubkeyPath, "utf-8").trim();
+  if (getPubKeyShortHash(pubkey) !== user.pubkeyshorthash) {
+    throw new types.PubKeyShortHashMismatchError(
+      `Public key short hash mismatch for user ${username}: expected ${user.pubkeyshorthash}, got ${getPubKeyShortHash(
+        pubkey,
+      )}`,
+    );
+  }
+  return pubkey;
 }

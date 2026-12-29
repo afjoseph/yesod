@@ -24,6 +24,7 @@ export async function initAndInstallSecretStore(
 
   // Get private and public key paths
   const { username, pubKeyPath } = await common.mustGetInstalledKeypair();
+  const pubkey = fs.readFileSync(pubKeyPath, "utf-8").trim();
 
   // Make a config and write it to the store path
   const config: types.SecretStoreConfig = {
@@ -31,7 +32,7 @@ export async function initAndInstallSecretStore(
     users: {
       [username]: {
         group: common.USERGROUP_ADMIN,
-        pubkey: fs.readFileSync(pubKeyPath, "utf-8").trim(),
+        pubkeyshorthash: common.getPubKeyShortHash(pubkey),
       },
     },
     // Template the secrets with something so a first-time user has an idea
@@ -50,15 +51,23 @@ export async function initAndInstallSecretStore(
     path.join(storePath, "config.json"),
     JSON.stringify(config, null, 2),
   );
+  // Write public key to $ROOT/.yesod/pubkeys/<username>.pub
+  const storePubKeyPath = await common.getStorePubKeyPathForUser(username);
+  fs.mkdirSync(path.dirname(storePubKeyPath), { recursive: true });
+  fs.writeFileSync(storePubKeyPath, `${pubkey}\n`, { mode: 0o644 });
 
   logger.info(`YesodSecretsStore initialized at ${storePath}`);
 }
 
-export async function printPubKeyShortHash(): Promise<void> {
+// Print the installed pubkey and its PubKeyShortHash
+// - PubKey: goes in $ROOT/.yesod/pubkeys/<username>.pub
+// - PubKeyShortHash: goes in config.json, and to your admin
+export async function printPubKey(): Promise<void> {
   const { pubKeyPath } = await common.mustGetInstalledKeypair();
   const pubkey = fs.readFileSync(pubKeyPath, "utf-8").trim();
   console.log();
   console.log(`===============`);
+  console.warn(`PubKey: ${pubkey}`);
   console.warn(`PubKeyShortHash: ${common.getPubKeyShortHash(pubkey)}`);
   console.log(`===============`);
   console.log();
@@ -258,7 +267,7 @@ export async function lockStore(
         return common.isSecretAllowedForUser(storeConfig, secretName, entry[0]);
       })
       // Map as `${username} ${pubkey}`
-      .map((entry: [string, types.User]) => `${entry[0]} ${entry[1].pubkey}`);
+      .map((entry: [string, types.User]) => `${entry[0]} ${pubkeys[entry[0]]}`);
     // Check if the secret file exists
     if (!fs.existsSync(await getSecretFileFromNameFunc(secretName))) {
       if (!wasSecretEdited) {
@@ -396,11 +405,22 @@ export async function lockStore(
   const loadedSession = await loadOrStartSession(logger);
   // Get store config
   const storeConfig = await common.mustGetInstalledSecretStoreConfig();
-  // Double-check that the pubkey in config.json matches the pubkey for this
+  // Get every user's pubkey from $ROOT/.yesod/pubkeys
+  const pubkeys: Record<string, string> = Object.fromEntries(
+    await Promise.all(
+      Object.keys(storeConfig.users).map(
+        async (u: string): Promise<[string, string]> => [
+          u,
+          await common.mustGetStorePubKeyForUser(storeConfig, u),
+        ],
+      ),
+    ),
+  );
+  // Double-check that the pubkey in the store matches the pubkey for this
   // user
   const myPubKey = await age.identityToRecipient(loadedSession.identity);
-  if (storeConfig.users[username]?.pubkey !== myPubKey) {
-    throw new Error(`config.json does not have a pubkey for ${username}`);
+  if (pubkeys[username] !== myPubKey) {
+    throw new Error(`Store does not have your pubkey for ${username}`);
   }
 
   // Vet the secrets in the unlocked file against the store config

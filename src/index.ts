@@ -300,10 +300,10 @@ function installYesodSecretsCommands(
       action: async (_positional, named) =>
         await secrets.lockStore(logger, mustGetNamedArg(named, "inpath")),
     },
-    "yesod:print-pubkeyshorthash": {
+    "yesod:print-pubkey": {
       description:
-        "Print the PubKeyShortHash of the installed YesodSecrets keypair for this Git project",
-      action: async () => await secrets.printPubKeyShortHash(),
+        "Print the public key and PubKeyShortHash of the installed YesodSecrets keypair for this Git project",
+      action: async () => await secrets.printPubKey(),
     },
   };
 }

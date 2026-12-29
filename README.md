@@ -161,6 +161,9 @@ The typical flow is to:
     - Each secret is stored in its own file,
       $ROOT/.yesod/${secretName}.age, encrypted with the public keys of
       all users who have access to it
+    - Each user's public key is stored in its own file,
+      $ROOT/.yesod/pubkeys/${username}.pub. config.json only holds its
+      pubkeyshorthash
 - Run `./x '(yesod:unlock-store outpath:/tmp/unlockedstore.json)'` to unlock
   the store to `/tmp/unlockedstore.json`
 - Modify any secrets you want
@@ -175,15 +178,15 @@ Take the following example config.json:
       "users": {
         "alice": {
           "group": "admin",
-          "pubkey": "age1pq1..."
+          "pubkeyshorthash": "3f9a1c07d2b84e65"
         },
         "bob": {
           "group": "dev",
-          "pubkey": "age1pq1..."
+          "pubkeyshorthash": "b70e4d29a1f6c358"
         },
         "victor": {
           "group": "datascience",
-          "pubkey": "age1pq1..."
+          "pubkeyshorthash": "51c8e0a96f2d7b34"
         }
       },
       "secrets": {
@@ -195,7 +198,8 @@ Take the following example config.json:
     }
 
 The above config assumes a secret in $ROOT/.yesod/DB_PASSWORD.age,
-which is encrypted with the public keys of alice and bob
+which is encrypted with the public keys of alice and bob, and the public keys
+of all three users in $ROOT/.yesod/pubkeys/{alice,bob,victor}.pub
 
 When alice/bob run unlockStore(), they'll get an yesodstore.unlocked.json that
 looks like:
@@ -223,6 +227,29 @@ lockStore() rejects a yesodstore.unlocked.json that:
 - Was unlocked on a different commit than the current HEAD
 
 In both cases, delete it, re-run unlockStore() and redo the edits
+
+### Adding a user
+
+Assume Bob joins the project. Bob runs `./x '(yesod:install-keypair)'`, then
+`./x '(yesod:print-pubkey)'` to print Bob's public key and PubKeyShortHash.
+Bob (or an admin) saves the public key in $ROOT/.yesod/pubkeys/bob.pub and
+adds Bob to config.json:
+
+    // $ROOT/.yesod/config.json
+    {
+      ...
+      "users": {
+        ...
+        "bob": {
+          "group": "dev",
+          "pubkeyshorthash": "b70e4d29a1f6c358"
+        }
+      }
+    }
+
+Then, Bob sends both public key and PubKeyShortHash to the admin and the admin
+will see that PubKeyShortHash in a prompt when locking the store with new
+secrets and can approve each secret for Bob's PubKeyShortHash
 
 ### Resolving secrets in your project configurations
 
@@ -300,15 +327,15 @@ this:
       "users": {
         "alice": {
           "group": "admin",
-          "pubkey": "age1pq1..."
+          "pubkeyshorthash": "3f9a1c07d2b84e65"
         },
         "bob": {
           "group": "dev",
-          "pubkey": "age1pq1..."
+          "pubkeyshorthash": "b70e4d29a1f6c358"
         },
         "victor": {
           "group": "datascience",
-          "pubkey": "age1pq1..."
+          "pubkeyshorthash": "51c8e0a96f2d7b34"
           }
       },
       "secrets": {
@@ -376,15 +403,15 @@ NO_VICTORS_ALLOWED_SECRET where Victor has no access to the secret like so
       "users": {
         "alice": {
           "group": "admin",
-          "pubkey": "age1pq1..."
+          "pubkeyshorthash": "3f9a1c07d2b84e65"
         },
         "bob": {
           "group": "dev",
-          "pubkey": "age1pq1..."
+          "pubkeyshorthash": "b70e4d29a1f6c358"
         },
         "victor": {
           "group": "datascience",
-          "pubkey": "age1pq1..."
+          "pubkeyshorthash": "51c8e0a96f2d7b34"
           }
       },
       "secrets": {
@@ -486,8 +513,8 @@ whoever runs it has no access to
 
 - `(yesod:install-keypair)`
     - Generates a keypair in your home directory for this Git repo
-    - You can print the `PubKeyShortHash`, which your admin would use to
-      approve new secrets for you, with `(yesod:print-pubkeyshorthash)`
+    - You can print your public key and `PubKeyShortHash`, which your admin
+      would use to approve new secrets for you, with `(yesod:print-pubkey)`
 - `(yesod:install-store)`
     - Installs the YesodSecret store in your Git repo
 - `(yesod:login)`
@@ -498,9 +525,12 @@ whoever runs it has no access to
       installed keypair from `(yesod:install-keypair)`
 - `(yesod:lock-store inpath:/tmp/unlockedstore.json)`
     - Locks the YesodSecret store at `inpath`
-- `(yesod:print-pubkeyshorthash)`
-    - Prints the `PubKeyShortHash` (i.e., think of it as a shortened version of
-      your public key). This is used by your admin to approve new secrets
+- `(yesod:print-pubkey)`
+    - Prints your public key, which goes in
+      $ROOT/.yesod/pubkeys/${username}.pub, and its `PubKeyShortHash` (i.e.,
+      think of it as a shortened version of your public key), which goes in
+      config.json. The `PubKeyShortHash` is used by your admin to approve new
+      secrets
 
 ## Development
 

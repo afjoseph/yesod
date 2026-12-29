@@ -9,6 +9,10 @@ export class UnlockedStoreDoesNotExistError extends Error {}
 
 export class BadUnlockedStoreError extends Error {}
 
+// If $ROOT/.yesod/pubkeys/$USERNAME.pub does not match pubkeyshorthash in
+// config.json
+export class PubKeyShortHashMismatchError extends Error {}
+
 // UnlockedStore is stale (i.e., it's decryptedAtUnixMillis is older than an
 // hour from now, or decryptedAtCommitHash is not the same as the current
 // commit hash). Be mindful this error can only happen when calling lockStore()
@@ -28,7 +32,7 @@ export class SecretLockedError extends Error {}
 
 export interface User {
   group: string;
-  pubkey: string;
+  pubkeyshorthash: string;
 }
 
 export interface SecretPermissions {
@@ -41,11 +45,11 @@ export interface SecretPermissions {
 //  "users": {
 //    "alice": {
 //      "group": "admin",
-//      "pubkey": "age1pq1..."
+//      "pubkeyshorthash": "aabbcc..."
 //    },
 //    "bob": {
 //      "group": "dev",
-//      "pubkey": "age1pq1..."
+//      "pubkeyshorthash": "ddeeff..."
 //    }
 //  },
 //  "secrets": {
